@@ -21,6 +21,16 @@
 // IMPORTANT — shared I2C bus:
 // The SSD1306 (0x3C) and the TV processor (0x45) share the Arduino's only
 // hardware I2C bus (A4/A5), which is also the TV micom's tuner bus.
+////////////////////////////////////////////////
+// LIKELY FAULTY MICOM OR FIRMWARE BUG
+// ON CX34L3 THE 5V PULL UP WILL DISAPPEAR AFTER EX_BUS IS PULLED TO LOW
+// THIS HAPPENS ON SDA ONLY, SCL IS FINE. AFTER FAILED TO FIND A REASON,
+// AN ADDITIONAL 2.2K PULL UP RESISTOR IS ADDED TO SDA INSIDE THE ARDUINO BOX
+// THIS CAN BE A MICOM BEING FAULTY, A FIRMWARE BUG THAT SINKS THE SDA WHEN RESPONDING EX_BUS
+// OR SIMPLY SOME RESIDUAL BETWEEN EX_BUS AND SDA LINE CAUSING CONTINUITY.
+// THIS WAS ACTING A HSEISENBURG TO ME.
+////////////////////////////////////////////////
+////////////////////////////////////////////////
 //   COMPOSITE mode: micom is bus master -> Arduino generates NO I2C traffic
 //                   at all. The OLED stays OFF/static. Wire is never begun.
 //   RGB mode:       EX BUS LOW -> micom released the bus -> Arduino is sole
@@ -76,6 +86,13 @@
 #define SCREENSAVER_TIME (30000)
 #define OLED_OFF_TIME (60000UL)   // idle ms before the OLED panel turns fully off (burn-in)
 
+// Turn it on when the screen arrives
+#define USE_SSD1306 (0)
+
+#if !USE_SSD1306
+bool wire_initialized = false;
+#endif
+
 // When defined: minimize I2C traffic from the OLED on the shared TV bus.
 // The screen is redrawn + pushed ONLY when something changes (menu move, value
 // change, mode/submit) — no per-loop full-frame write (~1KB each at 100kHz),
@@ -86,20 +103,21 @@
 
 #define OLED_RESET     -1
 #define SCREEN_ADDRESS 0x3C
+#if USE_SSD1306
 Adafruit_SSD1306 display(SCREEN_WIDTH, SCREEN_HEIGHT, &Wire, OLED_RESET, 100000UL, 100000UL); // try 100kHz
+#endif
 
 #define JOY_BUTTON_PIN (7)    // joystick integrated push button, 100pF hard debounced
 #define X_AXIS_PIN (A0)
 #define Y_AXIS_PIN (A1)
-#define RGB_TOGGLE_PIN (10)   // original momentary button, toggles RGB/composite
+#define RGB_TOGGLE_PIN (9)   // dedicated momentary button, toggles RGB/composite, hard debounced, external pulled up. Used to be pin 10 and internal pulled up, but somehow that pin gives ghost push and failed to find a reason
 #define EXT_LED_PIN (11)      // 220 Ohm -> LED anode -> cathode -> GND
 #define BUZZER_PIN (12)
 #define EX_BUS_DRIVE (2)      // EX BUS: OUTPUT LOW or INPUT only, 3.3V line
 
 #define TDA9381_ADDR  0x45    // 0x8A >> 1, per datasheet Fig.28
 
-#define TOGGLE_DEBOUNCE_MS (50) // hardwire debounced, not used anymore
-#define EX_BUS_SETTLE_MS   (2500)
+#define EX_BUS_SETTLE_MS   (3500) // 3.5 seconds!
 
 // TDA9381 register values (from validated sharp_cx34_ex_bus_poc)
 #define REG_CTRL1     0x2B
@@ -121,6 +139,7 @@ Adafruit_SSD1306 display(SCREEN_WIDTH, SCREEN_HEIGHT, &Wire, OLED_RESET, 100000U
 #define TONE_MAIN_ON (3)
 #define TONE_MAIN_OFF (4)
 #define TONE_ERROR    (5)
+#define TONE_INIT     (6) // only used when setup() finished
 
 #define X_AXIS_NEUTRAL  (445)
 #define X_AXIS_DEADZONE (150)
@@ -129,6 +148,7 @@ Adafruit_SSD1306 display(SCREEN_WIDTH, SCREEN_HEIGHT, &Wire, OLED_RESET, 100000U
 
 #define X_AXIS_ID (0)
 #define Y_AXIS_ID (1)
+
 
 // --- Mode state ---
 
@@ -271,7 +291,8 @@ uint8_t USER_MENU_INIT_VALUE[MENU_COUNT] = {
   0x20, // Saturation = 0b100000
   0x30, // Volume = 0b110000, slightly louder
   0x29, // H-Pos = 0b101001, slightly to the right (DC 240p test suite: 40, SS: 43, find a middle ground)
-  0x27, // V-Pos = 0b100111 (DC 240p test suite)
+  //0x27, // V-Pos = 0b100111 (DC 240p test suite)
+  0x20, // V-Pos = 0b100000 (CX34L3 set, MD1 240p test suite)
   0x05  // CL3=0, CL2=1, CL1=0, CL0=1 = 0b0101, roughly 50+3.5*5=67.5V, according to CX34L3's service manual, CDL ADJUST = (7 FOR 21") and (5 FOR 14")
 };
 
@@ -354,6 +375,7 @@ bool send_micom_i2c(uint8_t address, int value)
   Serial.print(value, HEX);
 
   Wire.beginTransmission(TDA9381_ADDR);
+  
   Wire.write(address);
   Wire.write((uint8_t)value);
   uint8_t result = Wire.endTransmission();
@@ -417,26 +439,31 @@ bool write_composite_registers()
 void show_success_msg()
 {
   if (!oled_initialized) return;
+#if USE_SSD1306
   display.clearDisplay();
   display.setTextSize(2);
   display.setCursor(20, 26);
   display.print(F("SUCCESS!"));
   display.display();
+#endif
 }
 
 void show_failure_msg()
 {
   if (!oled_initialized) return;
+#if USE_SSD1306
   display.clearDisplay();
   display.setTextSize(2);
   display.setCursor(28, 26);
   display.print(F("FAILED!"));
   display.display();
+#endif
 }
 
 void show_splash_wait(int ms)
 {
   if (!oled_initialized) return;
+#if USE_SSD1306
   display.clearDisplay();
   display.setTextSize(2);
   display.setCursor(32, 8);
@@ -447,10 +474,12 @@ void show_splash_wait(int ms)
   display.print(F("I2C RGBMOD"));
   display.display();
   delay(ms);
+#endif
 }
 
 void draw_composite_screen()
 {
+#if USE_SSD1306
   display.setTextColor(SSD1306_WHITE);
   display.setTextSize(2);
   display.setCursor(INDENT, 8);
@@ -460,10 +489,12 @@ void draw_composite_screen()
   display.print(F("RGB button toggles"));
   display.setCursor(INDENT, 42);
   display.print(F("RGB mode"));
+#endif
 }
 
 void draw_progress_bar(int x, int y, int width, int height, int min_val, int max_val, int curr_val)
 {
+#if USE_SSD1306
   display.setTextSize(1);
   display.drawRect(x, y, width, height, SSD1306_WHITE);
 
@@ -475,10 +506,12 @@ void draw_progress_bar(int x, int y, int width, int height, int min_val, int max
   display.print(max_val);
   display.setCursor(x + width/2 - 4, y + height + 4);
   display.print(curr_val);
+#endif
 }
 
 void draw_user_menu()
 {
+#if USE_SSD1306
   display.setTextSize(2);
 
   uint8_t line = 8;
@@ -490,12 +523,15 @@ void draw_user_menu()
 
   line = 40;
   draw_progress_bar(INDENT, line, 120, 8, USER_MENU_MIN_VALUE[curr_menu_selection], USER_MENU_MAX_VALUE[curr_menu_selection], user_menu_curr_val[curr_menu_selection]);
+#endif
 }
 
 void clear_display_center()
 {
+#if USE_SSD1306
   // do not clear the trails
   display.fillRect(2, 2, SCREEN_WIDTH-4, SCREEN_HEIGHT-4, SSD1306_BLACK);
+#endif
 }
 
 // --- Mode transitions ---
@@ -505,6 +541,7 @@ void clear_display_center()
 // RGB register writes matter more; buzzer gives the feedback instead.
 bool init_display_once()
 {
+#if USE_SSD1306
   if (oled_initialized) return true;
 
   // display.begin() calls Wire.begin()
@@ -519,6 +556,9 @@ bool init_display_once()
   oled_initialized = true;
   Serial.println(F("Init SSD1306 completed"));
   return true;
+#else
+  return false;
+#endif
 }
 
 // COMPOSITE -> RGB: assert EX BUS, take the bus, init OLED (first time),
@@ -529,15 +569,27 @@ bool enter_rgb_mode()
   play_buzzer(TONE_TURN_ON); // give a audible hint before the long wait for EX_BUS_SETTLE_MS
 
   pinMode(EX_BUS_DRIVE, OUTPUT);
-  digitalWrite(EX_BUS_DRIVE, LOW);
+  digitalWrite(EX_BUS_DRIVE, LOW); // <--THIS WILL CAUSE THE ARDUINO RESET?!?!
   delay(EX_BUS_SETTLE_MS);   // let micom finish any transaction and release
 
+#if USE_SSD1306
   bool first_init = !oled_initialized;
   init_display_once();
   if (first_init)
   {
     show_splash_wait(1000);
   }
+#else
+
+  // TESTTEST: for now just pull EX_BUS low and see if the i2c drive sags
+  if (!wire_initialized)
+  {
+    Wire.begin();                                                                                                                                                                                                                                                                                                                                                                                                                                                                                       
+    Wire.setWireTimeout(2500*1000, false);
+    Serial.println(F("Wire timeout=2.5s"));
+    wire_initialized = true;
+  }
+#endif
 
   return write_rgb_registers();
 }
@@ -552,6 +604,7 @@ void exit_rgb_mode()
 
   write_composite_registers();
 
+#if USE_SSD1306
   if (oled_initialized)
   {
     // Wake the panel first in case the screensaver turned it off, so the
@@ -568,6 +621,7 @@ void exit_rgb_mode()
     display.dim(true);
     oled_dimmed = true;
   }
+#endif
 
   pinMode(EX_BUS_DRIVE, INPUT);  // release, NO PULL-UP (3.3V line)
 }
@@ -642,6 +696,16 @@ void play_buzzer(int tone_id)
     delay(80);
     noTone(BUZZER_PIN);
   }
+  else if (tone_id == TONE_INIT)
+  {
+    tone(BUZZER_PIN, 880);
+    delay(50);
+    noTone(BUZZER_PIN);
+    delay(20);
+    tone(BUZZER_PIN, 880);
+    delay(50);
+    noTone(BUZZER_PIN);
+  }
 }
 
 void update_active_timer()
@@ -677,14 +741,14 @@ void detect_toggle_activity()
           show_failure_msg();
           play_buzzer(TONE_ERROR);
           delay(1000);
-          exit_rgb_mode();
+          //exit_rgb_mode();
           tv_mode = MODE_COMPOSITE;
         }
       }
       else
       {
         play_buzzer(TONE_MAIN_OFF);  // beep first; after release, no display updates
-        exit_rgb_mode();
+        //exit_rgb_mode();
         tv_mode = MODE_COMPOSITE;
         setPattern(PAT_IDLE);
       }
@@ -807,6 +871,7 @@ static short boundaryStart = 0;
 static short boundaryEnd = -48;
 static void draw_trails()
 {
+#if USE_SSD1306
   if (boundaryStart >= TRIALCANVAS_BOUND_BOTTOM)
   {
     display.drawPixel(1, TRIALCANVAS_HEIGHT-1+1 - (boundaryStart - (TRIALCANVAS_BOUND_BOTTOM)), SSD1306_WHITE);
@@ -850,6 +915,7 @@ static void draw_trails()
   {
     boundaryEnd += 1;
   }
+#endif
 }
 
 // --- Setup ---
@@ -884,6 +950,10 @@ void setup() {
     pinMode(i, OUTPUT);
     digitalWrite(i, LOW);
   }
+
+  pinMode(EXT_LED_PIN, OUTPUT);
+  digitalWrite(EXT_LED_PIN, LOW);
+
   pinMode(A2, OUTPUT);
   digitalWrite(A2, LOW);
   pinMode(A3, OUTPUT);
@@ -891,7 +961,7 @@ void setup() {
 
   
   pinMode(JOY_BUTTON_PIN, INPUT);      // external pull-up + 100pF debounce
-  pinMode(RGB_TOGGLE_PIN, INPUT_PULLUP);
+  pinMode(RGB_TOGGLE_PIN, INPUT);
   pinMode(X_AXIS_PIN, INPUT);
   pinMode(Y_AXIS_PIN, INPUT);
 
@@ -907,8 +977,9 @@ void setup() {
   tv_mode = MODE_COMPOSITE;
   oled_initialized = false;
 
+  
   // Audible "alive" signal — buzzer only, no I2C
-  play_buzzer(TONE_TURN_ON);
+  play_buzzer(TONE_INIT);
 
   setPattern(PAT_IDLE);
   stepTimer = millis();
@@ -955,6 +1026,7 @@ void loop() {
   }
 
   //>>>>>>>>>>>> SCREEN DIMMER AND SAVER
+#if USE_SSD1306
   unsigned long inactiveTime = millis() - lastActiveTime;
 #ifdef REDUCED_I2C_BUS
   // Send a dim command ONLY when the state changes (each dim() is an I2C
@@ -990,9 +1062,11 @@ void loop() {
     display.invertDisplay( (inactiveTime / SCREENSAVER_TIME) % 2 == 1);
   }
 #endif
+#endif
   //<<<<<<<<< SCREEN DIMMER AND SAVER
 
   // >>>>>>>>>>>>>>>>>>>>>> INPUT
+#if USE_SSD1306
   if (oled_off)
   {
     // Screen asleep: a joystick axis/button press WAKES it but is NOT
@@ -1009,13 +1083,16 @@ void loop() {
     }
   }
   else
+#else
   {
     detect_axis_activity();
     detect_joy_button_activity();
   }
+#endif
   // <<<<<<<<<<<<<<<<<<<<< INPUT
 
   // >>>>>>>>>>>>>>>>>> DISPLAY
+#if USE_SSD1306
   if (oled_initialized && !oled_off)
   {
 #ifdef REDUCED_I2C_BUS
@@ -1035,5 +1112,6 @@ void loop() {
     display.display();
 #endif
   }
+#endif
   // <<<<<<<<<<<<<<<<<< DISPLAY
 }
