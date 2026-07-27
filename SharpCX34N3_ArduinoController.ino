@@ -286,13 +286,13 @@ const __FlashStringHelper* menu_label2(uint8_t i)
 
 uint8_t USER_MENU_INIT_VALUE[MENU_COUNT] = {
   0x00, // D2 bit RGB=0, YUV=1
-  0x20, // Brightness = 0b100000
-  0x20, // Contrast = 0b100000
+  0x1D, // Brightness = 0b011101
+  0x1E, // Contrast = 0b011110
   0x20, // Saturation = 0b100000
   0x30, // Volume = 0b110000, slightly louder
   0x29, // H-Pos = 0b101001, slightly to the right (DC 240p test suite: 40, SS: 43, find a middle ground)
   //0x27, // V-Pos = 0b100111 (DC 240p test suite)
-  0x20, // V-Pos = 0b100000 (CX34L3 set, MD1 240p test suite)
+  0x17, // V-Pos = 0b010111 (CX34L3 set, MD1 240p test suite)
   0x05  // CL3=0, CL2=1, CL1=0, CL0=1 = 0b0101, roughly 50+3.5*5=67.5V, according to CX34L3's service manual, CDL ADJUST = (7 FOR 21") and (5 FOR 14")
 };
 
